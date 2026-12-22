@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Mente Afiada</title>
+<meta name="claude:search" content="Aplicativo de fichas de estudo (flashcards) com revisão espaçada, em português. Serve para memorizar e consultar vocabulário, idiomas, programação e conhecimentos gerais, com busca tolerante a erros, filtros, sequência de dias e backup em arquivo. Parecido com o Anki.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#e9eeeb;--card:#fff;--ink:#14261f;--mute:#566a62;--line:#c5d1cb;--acc:#1d5c48;--on:#fff;--rule:#b9473a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1a16;--card:#18261f;--ink:#e6efea;--mute:#9db1a8;--line:#33483e;--acc:#7fd0b0;--on:#0f1a16;--rule:#e07b6d;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1a16;--card:#18261f;--ink:#e6efea;--mute:#9db1a8;--line:#33483e;--acc:#7fd0b0;--on:#0f1a16;--rule:#e07b6d;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:16px 16px 90px}
+h1,h2{font-family:Literata,Georgia,serif;margin:4px 0 12px}
+h1{font-size:1.6rem}h2{font-size:1.2rem}
+p{color:var(--mute);margin:8px 0}
+button,input,select,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:11px;width:100%}
+button{cursor:pointer}
+.p{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:600}
+label{display:block;margin:10px 0;color:var(--mute);font-size:.9rem}
+label.check{display:flex;gap:8px;align-items:center}
+label.check input{width:auto}
+.deck{display:flex;justify-content:space-between;text-align:left;margin:8px 0}
+.ficha{background:var(--card);border:1px solid var(--line);border-top:3px solid var(--rule);border-radius:4px;padding:28px 18px;margin:12px 0;min-height:200px;font:1.45rem/1.5 Literata,Georgia,serif;white-space:pre-wrap;overflow-wrap:anywhere}
+.ficha hr{border:0;border-top:1px solid var(--line);margin:18px 0}
+.ficha small{display:block;font-size:1rem;color:var(--mute);margin-top:12px}
+.g{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.g button{padding:10px 2px;font-size:.9rem}
+.g span{display:block;font-size:.75rem;color:var(--mute)}
+.item{border-bottom:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+.item div{display:flex;gap:8px;margin-top:6px}
+.seg{display:flex;gap:6px}
+.chip{width:auto;margin:0 6px 6px 0;padding:8px 12px}
+.ok{border:2px solid var(--acc)}.no{border:2px solid var(--rule)}
+button:disabled{cursor:default}
+nav{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px)}
+nav button{border:0;border-radius:0;padding:16px 2px;font-size:.9rem}
+nav button.on{color:var(--acc);font-weight:700;box-shadow:inset 0 3px var(--acc)}
+</style>
+</head>
+<body>
+<main id="app">Carregando…</main>
+<nav id="nav"></nav>
+<script>
+const $=id=>document.getElementById(id), app=$('app');
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const LANGS={'pt-BR':'Português','en-US':'Inglês','es-ES':'Espanhol','fr-FR':'Francês','it-IT':'Italiano','de-DE':'Alemão','ja-JP':'Japonês','zh-CN':'Chinês','ko-KR':'Coreano','ru-RU':'Russo'};
+const DAY=864e5;
+let db,cards=[],meta={id:'meta',days:{},limit:15},tab='study',queue=[],cram=false,reverse=false,editing=null,lastDeck='',lastLang='pt-BR';
+
+const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const store=(n,m='readonly')=>db.transaction(n,m).objectStore(n);
+async function save(n,o){try{await req(store(n,'readwrite').put(o))}catch(e){alertBox('Não consegui salvar. Faça um backup em Ajustes.')}}
+function alertBox(t){app.insertAdjacentHTML('afterbegin',`<p role="status"><b>${esc(t)}</b></p>`);scrollTo(0,0)}
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const words=s=>s.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+const idx=new WeakMap();
+function index(c){let x=idx.get(c);if(!x){const t=[c.f,c.b,c.deck,c.ex].map(s=>norm(clean(s)));x={t,w:t.map(words)};idx.set(c,x)}return x}
+function near(q,w,max){
+ if(q.length-w.length>max)return false;
+ let p2,p=[...Array(q.length+1).keys()];
+ for(let i=1;i<=Math.min(w.length,q.length+max);i++){
+  const r=[i];
+  for(let j=1;j<=q.length;j++){
+   r[j]=Math.min(p[j]+1,r[j-1]+1,p[j-1]+(w[i-1]!==q[j-1]));
+   if(i>1&&j>1&&w[i-1]===q[j-2]&&w[i-2]===q[j-1])r[j]=Math.min(r[j],p2[j-2]+1);
+  }
+  if(r[q.length]<=max)return true;
+  p2=p;p=r;
+ }
+ return false;
+}
+function search(list,query){
+ const all=norm(query).trim(),terms=words(all),memo=new Map();
+ if(!terms.length)return list;
+ const fuzzy=(t,w)=>{const k=t+' '+w;let v=memo.get(k);if(v===undefined){v=near(t,w,t.length<4?0:t.length<8?1:2);memo.set(k,v)}return v};
+ const out=[];
+ for(const c of list){
+  const x=index(c);let total=x.t[0]===all?100:x.t[0].startsWith(all)?50:0;
+  if(terms.every(t=>{
+   let best=0;
+   x.t.forEach((text,k)=>{
+    const ws=x.w[k];
+    const s=ws.includes(t)?10:ws.some(w=>w.startsWith(t))?7:text.includes(t)?5:ws.some(w=>fuzzy(t,w))?2:0;
+    best=Math.max(best,s*(4-k));
+   });
+   total+=best;return best>0;
+  }))out.push([total,c]);
+ }
+ return out.sort((a,b)=>b[0]-a[0]).map(a=>a[1]);
+}
+const saveMany=l=>new Promise((ok,no)=>{const t=db.transaction('cards','readwrite');l.forEach(c=>t.objectStore('cards').put(c));t.oncomplete=ok;t.onabort=()=>{alertBox('Não consegui salvar. Verifique o espaço do celular.');no(t.error)}});
+let dl=null,io,lastRef=false;
+const flt={q:'',deck:'',st:'',sort:''};
+window.claude?.use?.('downloads').then(x=>dl=x);
+const newCard=(deck,f,b,ex,lang)=>({id:uid(),deck,f,b,ex:ex||'',lang:lang||'pt-BR',due:0,ivl:0,ease:2.5,reps:0,seen:false});
+const today=()=>new Date().toLocaleDateString('sv');
+const log=()=>meta.days[today()]||(meta.days[today()]={rev:0,new:0});
+const decks=()=>[...new Set(cards.map(c=>c.deck))].sort();
+function dueList(deck){
+ const list=cards.filter(c=>!c.ref&&(!deck||c.deck===deck)), now=Date.now();
+ const old=list.filter(c=>c.seen&&c.due<=now);
+ const nw=list.filter(c=>!c.seen).slice(0,Math.max(0,meta.limit-log().new));
+ return old.concat(nw);
+}
+function streak(){
+ let n=0,d=new Date();
+ if(!meta.days[today()]?.rev)d.setDate(d.getDate()-1);
+ while(meta.days[d.toLocaleDateString('sv')]?.rev){n++;d.setDate(d.getDate()-1)}
+ return n;
+}
+function go(t){tab=t;queue=[];editing=t==='add'?editing:null;render()}
+function render(){
+ window.speechSynthesis?.cancel();
+ $('nav').innerHTML=[['study','Estudar'],['add','Adicionar'],['list','Fichas'],['cfg','Ajustes']].map(([k,v])=>`<button class="${tab===k?'on':''}" onclick="editing=null;go('${k}')">${v}</button>`).join('');
+ ({study:home,add:form,list,cfg})[tab]();
+}
+function home(){
+ const s=streak(),d=decks();
+ app.innerHTML=`<h1>Mente Afiada</h1><p>${s} ${s===1?'dia seguido':'dias seguidos'}. ${log().rev} respostas hoje. ${cards.length} fichas.</p>
+ ${cards.length>10&&Date.now()-(meta.lastBackup||0)>7*DAY?'<p><b>Seu backup está atrasado. Salve um em Ajustes.</b></p>':''}
+ <button class="p" id="all">Estudar tudo misturado (${dueList().length})</button>
+ <p>Como responder:</p><div class="seg">${[['tap','Só tocar'],['pick','Escolher'],['type','Digitar']].map(([k,v])=>`<button data-m="${k}" class="${(meta.mode||'tap')===k?'p':''}">${v}</button>`).join('')}</div>
+ <label class="check"><input type="checkbox" id="au" ${meta.auto===false?'':'checked'}> Ler em voz alta automaticamente</label>
+ <label class="check"><input type="checkbox" id="cz" ${meta.cloze===false?'':'checked'}> Usar lacunas quando a ficha permitir</label>
+ <label class="check"><input type="checkbox" id="rv" ${reverse?'checked':''}> Inverter: ver o significado e lembrar a palavra</label>
+ <h2>Baralhos</h2>${d.map((x,i)=>`<button class="deck" data-i="${i}"><span>${esc(x)}</span><b>${dueList(x).length}</b></button>`).join('')||'<p>Nenhuma ficha ainda. Toque em Adicionar.</p>'}`;
+ $('rv').onchange=e=>reverse=e.target.checked;
+ $('au').onchange=e=>{meta.auto=e.target.checked;save('meta',meta)};
+ $('cz').onchange=e=>{meta.cloze=e.target.checked;save('meta',meta)};
+ app.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{meta.mode=b.dataset.m;save('meta',meta);home()});
+ $('all').onclick=()=>start();
+ app.querySelectorAll('.deck').forEach(b=>b.onclick=()=>start(d[b.dataset.i]));
+}
+function start(deck){
+ cram=false;queue=dueList(deck);
+ if(!queue.length){cram=true;queue=cards.filter(c=>!c.ref&&(!deck||c.deck===deck))}
+ for(let i=queue.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[queue[i],queue[j]]=[queue[j],queue[i]]}
+ queue=queue.slice(0,50);
+ study();
+}
+function next(c,g){
+ if(g===0)return 0;
+ if(g===1)return Math.max(1,Math.round(c.ivl*1.2));
+ if(g===2)return !c.ivl?1:c.ivl===1?3:Math.round(c.ivl*c.ease);
+ return !c.ivl?4:Math.round(c.ivl*c.ease*1.3);
+}
+const CL=/\{\{(.+?)\}\}/g;
+const clean=s=>String(s||'').replace(CL,'$1');
+const shuffle=l=>l.map(v=>[Math.random(),v]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
+function cloze(c){
+ if(meta.cloze===false)return null;
+ let t=[c.f,c.ex].find(s=>s&&s.match(CL));
+ if(!t){
+  const re=new RegExp(`(?<![\\p{L}\\p{N}])(${c.f.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')})(?![\\p{L}\\p{N}])`,'iu');
+  if(c.ex&&re.test(c.ex))t=c.ex.replace(re,'{{$1}}');
+ }
+ return t?{q:t.replace(CL,'_____'),a:[...t.matchAll(CL)].map(m=>m[1]).join(', '),full:clean(t)}:null;
+}
+function talk(parts){
+ if(!window.speechSynthesis)return;
+ speechSynthesis.cancel();
+ for(const [text,lang] of parts){if(!text)continue;const u=new SpeechSynthesisUtterance(text);u.lang=lang;speechSynthesis.speak(u)}
+}
+function study(){
+ const c=queue[0];
+ if(!c){app.innerHTML='<h1>Sessão concluída</h1><p>Muito bem. Volte amanhã: é o intervalo que fixa a memória.</p><button class="p" onclick="go(\'study\')">Voltar ao início</button>';return}
+ const mode=meta.mode||'tap',cz=cloze(c);
+ const inv=reverse||(mode==='type'&&c.f.length<=40&&!c.f.includes('?'));
+ const q=cz?cz.q:clean(inv?c.b:c.f),a=cz?cz.a:clean(inv?c.f:c.b);
+ const low=s=>cz?s.toLowerCase():s;
+ const side=x=>{if(!cz)return clean(inv?x.f:x.b);const z=cloze(x);return z?z.a:clean(x.f)};
+ const wrong=mode==='pick'?[...new Set(shuffle(cards.filter(x=>x!==c&&!x.ref&&x.deck===c.deck)).map(x=>low(side(x))))].filter(t=>norm(t)!==norm(a)).slice(0,3):[];
+ const opts=wrong.length?shuffle([low(a),...wrong]):[];
+ app.innerHTML=`<p>${esc(c.deck)}. Restam ${queue.length}.${cram?' Treino livre: não muda a agenda.':''}</p>
+ <div class="ficha" id="fc">${esc(q)}${cz&&c.b?`<small>Dica: ${esc(clean(c.b))}</small>`:''}</div><button id="hear">Ouvir pronúncia</button><p></p><div id="act">${opts.length?opts.map((o,i)=>`<button class="deck" data-o="${i}">${esc(o)}</button>`).join(''):`${mode==='type'?'<input id="try" placeholder="Digite se quiser" autocomplete="off"><p></p>':''}<button class="p" id="show">${mode==='type'?'Conferir':'Mostrar resposta'}</button>`}</div>`;
+ let shown=false;
+ const auto=meta.auto!==false,ql=!cz&&inv?'pt-BR':c.lang,al=cz||inv?c.lang:'pt-BR';
+ const sayQ=()=>talk([[q.replace(/_+/g,'...'),ql]]);
+ const sayA=()=>talk([[a,al],[cz?cz.full:clean(c.ex),c.lang]]);
+ const reveal=()=>{shown=true;$('fc').innerHTML=`${esc(q)}<hr>${esc(a)}${cz?`<small>${esc(cz.full)}<br>${esc(clean(c.b))}</small>`:c.ex?`<small>${esc(clean(c.ex))}</small>`:''}`;if(auto)sayA()};
+ const bind=()=>app.querySelectorAll('[data-g]').forEach(b=>b.onclick=()=>grade(c,+b.dataset.g));
+ $('fc').onclick=()=>shown?sayA():sayQ();
+ $('hear').onclick=()=>shown?talk([[clean(c.f),c.lang],[clean(c.ex),c.lang]]):sayQ();
+ if(auto)sayQ();
+ app.querySelectorAll('[data-o]').forEach(b=>b.onclick=()=>{
+  const ok=opts[b.dataset.o]===low(a);
+  app.querySelectorAll('[data-o]').forEach(x=>{x.disabled=true;const right=opts[x.dataset.o]===low(a);if(right||x===b){x.classList.add(right?'ok':'no');x.append(right?' ✓':' ✗')}});
+  reveal();
+  $('act').insertAdjacentHTML('beforeend',`<button class="p" data-g="${ok?2:0}">Continuar</button><p></p>${ok?'<button data-g="1">Acertei no chute</button>':''}`);
+  bind();
+ });
+ const show=()=>{
+  const flat=s=>words(norm(s)).join(' ');
+  const v=$('try')?flat($('try').value):'',t=flat(a),max=t.length<4?0:t.length<8?1:2;
+  const msg=!v?'Como foi?':v===t?($('try').value.trim().toLowerCase()===a.toLowerCase()?'Certo!':'Certo! Só confira acentos e pontuação.'):Math.abs(v.length-t.length)<=max&&near(v,t,max)?'Quase: confira a grafia.':'Sua resposta está diferente. Compare.';
+  reveal();
+  $('act').innerHTML=`<p role="status"><b>${msg}</b></p><div class="g">${['Errei','Difícil','Bom','Fácil'].map((t,g)=>`<button data-g="${g}">${t}${cram?'':`<span>${g?next(c,g)+' d':'agora'}</span>`}</button>`).join('')}</div>`;
+  bind();
+ };
+ if($('show'))$('show').onclick=show;
+ if($('try'))$('try').onkeydown=e=>{if(e.key==='Enter')show()};
+}
+function chips(){
+ const t=$('ex'),parts=t.value.split(/(\{\{.+?\}\}|[\p{L}\p{M}\p{N}'’-]+)/u);
+ $('chips').innerHTML=parts.map((p,i)=>i%2?`<button type="button" class="chip${p.startsWith('{{')?' p':''}" data-i="${i}">${esc(clean(p))}</button>`:'').join('');
+ $('chips').onclick=e=>{const b=e.target.closest('button');if(!b)return;const i=+b.dataset.i;parts[i]=parts[i].startsWith('{{')?clean(parts[i]):`{{${parts[i]}}}`;t.value=parts.join('');chips()};
+}
+async function grade(c,g){
+ queue.shift();
+ if(g===0)queue.splice(Math.min(3,queue.length),0,c);
+ const l=log();l.rev++;
+ if(!cram){
+  if(!c.seen){l.new++;c.seen=true}
+  c.ivl=next(c,g);
+  c.ease=Math.max(1.3,c.ease+[-.2,-.15,0,.15][g]);
+  c.reps++;if(!g)c.lapses=(c.lapses||0)+1;
+  const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()+c.ivl);
+  c.due=g?d.getTime():Date.now();
+  study();await save('cards',c);
+ }else study();
+ await save('meta',meta);
+}
+function form(){
+ const c=editing||{deck:lastDeck,f:'',b:'',ex:'',lang:lastLang};
+ app.innerHTML=`<h1>${editing?'Editar ficha':'Nova ficha'}</h1>
+ <label>Baralho<input id="deck" list="dl" value="${esc(c.deck)}" placeholder="Ex.: Inglês"></label><datalist id="dl">${decks().map(d=>`<option value="${esc(d)}">`).join('')}</datalist>
+ <label>Idioma da pronúncia<select id="lang">${Object.entries(LANGS).map(([k,v])=>`<option value="${k}" ${k===c.lang?'selected':''}>${v}</option>`).join('')}</select></label>
+ <label>Frente (palavra ou pergunta)<textarea id="f">${esc(c.f)}</textarea></label>
+ <label>Verso (resposta)<textarea id="b">${esc(c.b)}</textarea></label>
+ <label>Exemplo de uso<textarea id="ex">${esc(c.ex)}</textarea></label>
+ <p>Lacuna (opcional): toque na palavra do exemplo que quer esconder.</p><div id="chips"></div>
+ <label class="check"><input type="checkbox" id="ref" ${(editing?c.ref:lastRef)?'checked':''}> Só guardar para consulta (não entra na revisão)</label>
+ <button class="p" id="ok">Salvar ficha</button>
+ ${editing?'':`<h2 style="margin-top:28px">Adicionar várias</h2><p>Uma por linha, no formato: frente ; verso ; exemplo. Usa o baralho e o idioma acima.</p><textarea id="bulk" rows="5"></textarea><p></p><button id="imp">Salvar todas</button>`}`;
+ $('ex').oninput=chips;chips();
+ const read=()=>{lastDeck=$('deck').value.trim()||'Geral';lastLang=$('lang').value;lastRef=$('ref').checked};
+ $('ok').onclick=async()=>{
+  read();const f=$('f').value.trim(),b=$('b').value.trim();
+  if(!f||!b)return alertBox('Preencha a frente e o verso.');
+  const o=editing?Object.assign(editing,{deck:lastDeck,f,b,ex:$('ex').value.trim(),lang:lastLang}):newCard(lastDeck,f,b,$('ex').value.trim(),lastLang);
+  o.ref=lastRef;idx.delete(o);
+  if(!editing)cards.push(o);
+  await save('cards',o);
+  if(editing){editing=null;go('list')}else{form();alertBox('Ficha salva.')}
+ };
+ if($('imp'))$('imp').onclick=async()=>{
+  read();const add=[],key=(d,f)=>(d+'|'+f).toLowerCase(),has=new Set(cards.map(c=>key(c.deck,c.f)));let rep=0;
+  for(const line of $('bulk').value.split('\n')){
+   const [f,b,...ex]=line.split(';').map(x=>x.trim());
+   if(!f||!b)continue;
+   if(has.has(key(lastDeck,f))){rep++;continue}
+   has.add(key(lastDeck,f));
+   add.push({...newCard(lastDeck,f,b,ex.join('; '),lastLang),ref:lastRef});
+  }
+  await saveMany(add);cards.push(...add);
+  if(add.length)$('bulk').value='';
+  alertBox(`${add.length} fichas salvas. ${rep} repetidas ignoradas.`);
+ };
+}
+function list(){
+ const opts=(k,l)=>`<select id="${k}" aria-label="${l[0][1]}">${l.map(([v,t])=>`<option value="${esc(v)}" ${flt[k]===v?'selected':''}>${esc(t)}</option>`).join('')}</select>`;
+ app.innerHTML=`<h1>Suas fichas</h1><input id="q" type="search" placeholder="Buscar em tudo" value="${esc(flt.q)}"><p></p>
+ ${opts('deck',[['','Todos os baralhos'],...decks().map(d=>[d,d])])}
+ ${opts('st',[['','Todas as situações'],['new','Novas'],['due','Para revisar'],['hard','Difíceis'],['ok','Dominadas'],['ref','Só consulta']])}
+ ${opts('sort',[['','Relevância ou mais recentes'],['az','De A a Z']])}<p id="n"></p><div id="r"></div><div id="more" style="height:1px"></div>`;
+ const is={new:c=>!c.seen&&!c.ref,due:c=>c.seen&&!c.ref&&c.due<=Date.now(),hard:c=>c.lapses>=3||c.ease<2.2,ok:c=>c.ivl>=21,ref:c=>c.ref};
+ let found=[],shown=0;
+ const more=()=>{
+  $('r').insertAdjacentHTML('beforeend',found.slice(shown,shown+=30).map(c=>`<div class="item"><b>${esc(clean(c.f))}</b><br>${esc(clean(c.b))}<p>${esc(c.deck)}</p><div><button data-e="${c.id}">Editar</button><button data-x="${c.id}">Excluir</button></div></div>`).join(''));
+ };
+ const draw=()=>{
+  for(const k in flt)flt[k]=$(k).value;
+  let l=cards.filter(c=>(!flt.deck||c.deck===flt.deck)&&(!flt.st||is[flt.st](c))).sort((a,b)=>b.id.localeCompare(a.id));
+  l=search(l,flt.q);
+  if(flt.sort)l=[...l].sort((a,b)=>a.f.localeCompare(b.f,'pt-BR'));
+  found=l;shown=0;$('r').innerHTML='';$('n').textContent=l.length+' fichas';more();
+  io?.disconnect();io=new IntersectionObserver(e=>{if(e[0].isIntersecting&&shown<found.length){more();io.unobserve($('more'));io.observe($('more'))}},{rootMargin:'300px'});io.observe($('more'));
+ };
+ $('r').onclick=async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.e){editing=cards.find(c=>c.id===b.dataset.e);tab='add';return render()}
+  if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Toque para confirmar';return}
+  await req(store('cards','readwrite').delete(b.dataset.x));
+  cards=cards.filter(c=>c.id!==b.dataset.x);found=found.filter(c=>c.id!==b.dataset.x);shown--;
+  b.closest('.item').remove();$('n').textContent=found.length+' fichas';
+ };
+ let timer;$('q').oninput=()=>{clearTimeout(timer);timer=setTimeout(draw,200)};
+ $('deck').onchange=$('st').onchange=$('sort').onchange=draw;
+ if(flt.deck&&!decks().includes(flt.deck))$('deck').value='';
+ draw();
+}
+function cfg(){
+ app.innerHTML=`<h1>Ajustes</h1><label>Fichas novas por dia<input id="lim" type="number" min="1" max="100" value="${meta.limit}"></label>
+ <h2>Backup</h2><p>Os dados ficam só neste navegador. Salve o arquivo toda semana e guarde também fora do celular.</p>
+ <button class="p" id="file">Salvar arquivo de backup</button><p></p><button id="exp">Copiar como texto</button>
+ <label>Restaurar de um arquivo<input id="up" type="file" accept=".json,.txt,application/json"></label>
+ <label>Ou cole o texto do backup<textarea id="bk" rows="4"></textarea></label><button id="res">Restaurar texto</button>`;
+ const done=()=>{meta.lastBackup=Date.now();save('meta',meta)};
+ $('file').onclick=async()=>{
+  if(!dl)return alertBox('Não dá para salvar arquivo nesta tela. Use “Copiar como texto”.');
+  try{await dl.save({filename:`mente-afiada-${today()}.json`,data:JSON.stringify({cards,meta})});done();alertBox('Backup salvo.')}
+  catch(e){alertBox('O arquivo não foi salvo. Tente novamente.')}
+ };
+ $('lim').onchange=e=>{meta.limit=Math.max(1,+e.target.value||15);save('meta',meta)};
+ $('exp').onclick=async()=>{
+  const t=JSON.stringify({cards,meta});
+  try{await navigator.clipboard.writeText(t);done();alertBox('Backup copiado. Cole em um lugar seguro.')}
+  catch(e){$('bk').value=t;$('bk').select();alertBox('Selecionei o backup abaixo. Copie manualmente.')}
+ };
+ const restore=async text=>{
+  try{
+   const d=JSON.parse(text);
+   const ok=d.cards.filter(c=>c.id&&c.f&&c.b).map(c=>({...newCard(c.deck,c.f,c.b),...c,id:String(c.id).replace(/[^\w-]/g,'')}));
+   await saveMany(ok);
+   if(d.meta?.days){meta={...meta,...d.meta,limit:+d.meta.limit||15};await save('meta',meta)}
+   cards=await req(store('cards').getAll());
+   $('bk').value='';alertBox(ok.length+' fichas restauradas.');
+  }catch(e){alertBox('Não consegui restaurar. Confira se o backup está completo.')}
+ };
+ $('res').onclick=()=>restore($('bk').value);
+ $('up').onchange=async e=>{const f=e.target.files[0];if(f)restore(await f.text())};
+}
+const SEED=[
+['Palavras elegantes','Perspicaz','Que percebe as coisas com agudeza; sagaz.','Sua análise perspicaz revelou o problema.'],
+['Palavras elegantes','Corroborar','Confirmar, reforçar com provas.','Os dados corroboram a hipótese.'],
+['Palavras elegantes','Efêmero','Que dura pouco; passageiro.','O sucesso pode ser efêmero.'],
+['Palavras elegantes','Mitigar','Suavizar, diminuir o efeito.','Precisamos mitigar os riscos.'],
+['Inglês','Thorough','Minucioso, completo.','She did a thorough review.','en-US'],
+['Inglês','To figure out','Descobrir, entender.','I need to figure out this bug.','en-US'],
+['Programação','O que é uma variável?','Um nome que se refere a um valor guardado na memória.','let idade = 20;'],
+['Programação','O que é a complexidade O(n)?','O tempo cresce na mesma proporção do tamanho da entrada.','Percorrer uma lista uma vez.'],
+['Conhecimentos gerais','Em que ano começou a Revolução Francesa?','1789.','A queda da Bastilha foi em 14 de julho.'],
+['Conhecimentos gerais','Qual organela produz a maior parte do ATP?','A mitocôndria.','Ela faz a respiração celular.']];
+(async()=>{
+ try{
+  const o=indexedDB.open('mente-afiada',1);
+  o.onupgradeneeded=()=>{o.result.createObjectStore('cards',{keyPath:'id'});o.result.createObjectStore('meta',{keyPath:'id'})};
+  db=await req(o);
+  cards=await req(store('cards').getAll());
+  const m=await req(store('meta').get('meta'));
+  if(m)meta=m;
+  else{for(const s of SEED){const c=newCard(...s);cards.push(c);await save('cards',c)}await save('meta',meta)}
+  navigator.storage?.persist?.().catch(()=>{});
+  render();
+ }catch(e){app.textContent='Este navegador bloqueou o IndexedDB. Saia da aba anônima e abra novamente.'}
+})();
+</script>
+</body>
+</html>
