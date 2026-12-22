@@ -235,7 +235,7 @@ function form(){
  <p>Lacuna (opcional): toque na palavra do exemplo que quer esconder.</p><div id="chips"></div>
  <label class="check"><input type="checkbox" id="ref" ${(editing?c.ref:lastRef)?'checked':''}> Só guardar para consulta (não entra na revisão)</label>
  <button class="p" id="ok">Salvar ficha</button>
- ${editing?'':`<h2 style="margin-top:28px">Adicionar várias</h2><p>Uma por linha, no formato: frente ; verso ; exemplo. Usa o baralho e o idioma acima.</p><textarea id="bulk" rows="5"></textarea><p></p><button id="imp">Salvar todas</button>`}`;
+ ${editing?'':`<h2 style="margin-top:28px">Adicionar várias</h2><p>Uma por linha, no formato: frente ; verso ; exemplo. Usa o baralho e o idioma acima, para adicionar lacunas Ex: Corroborar ; Confirmar com provas ; Os dados {{corroboram}} a hipótese.</p><textarea id="bulk" rows="5"></textarea><p></p><button id="imp">Salvar todas</button>`}`;
  $('ex').oninput=chips;chips();
  const read=()=>{lastDeck=$('deck').value.trim()||'Geral';lastLang=$('lang').value;lastRef=$('ref').checked};
  $('ok').onclick=async()=>{
